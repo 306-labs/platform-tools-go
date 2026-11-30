@@ -99,3 +99,7 @@ template. Verification reports move features from unconfirmed to confirmed.
 ## Changes
 
 See [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[Beerware](LICENSE).
