@@ -18,6 +18,24 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...
+      - name: build binaries
+        run: |
+          VERSION=${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}
+          mkdir dist
+          for target in linux/amd64 linux/arm64 windows/amd64; do
+            os=${target%/*} arch=${target#*/} ext=
+            [ "$os" = windows ] && ext=.exe
+            for tool in adbgo fastbootgo; do
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+                -ldflags "-s -w -X main.version=$VERSION" \
+                -o "dist/$tool-$os-$arch$ext" ./cmd/$tool
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-tools-go-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
 
   windows:
     runs-on: windows-latest

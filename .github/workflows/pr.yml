@@ -32,11 +32,24 @@ jobs:
           git diff --exit-code go.mod go.sum
       - run: go vet ./...
       - run: go test -count=1 -race ./...
-      - name: build release targets
+      - name: build binaries
         run: |
+          VERSION=pr${{ github.event.pull_request.number }}-$(git rev-parse --short HEAD)
+          mkdir dist
           for target in linux/amd64 linux/arm64 windows/amd64; do
-            GOOS=${target%/*} GOARCH=${target#*/} go build ./...
+            os=${target%/*} arch=${target#*/} ext=
+            [ "$os" = windows ] && ext=.exe
+            for tool in adbgo fastbootgo; do
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+                -ldflags "-s -w -X main.version=$VERSION" \
+                -o "dist/$tool-$os-$arch$ext" ./cmd/$tool
+            done
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-tools-go-pr${{ github.event.pull_request.number }}
+          path: dist/
+          if-no-files-found: error
 
   windows:
     runs-on: windows-latest
