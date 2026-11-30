@@ -13,8 +13,10 @@ or the WinUSB driver Windows installs for recent devices).
 
 ## Install
 
-Releases carry plain binaries for Linux (amd64, arm64) and Windows (amd64).
-On Linux, `chmod +x` the download.
+Each release has one zip per platform (Linux amd64, Linux arm64, Windows
+amd64) holding `adbgo` and `fastbootgo`. Builds of every commit and pull
+request are attached to their Actions run in the same layout; binaries from
+those need `chmod +x` on Linux.
 
 Or build from source, with the Go version named in `go.mod`:
 

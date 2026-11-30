@@ -33,22 +33,21 @@ jobs:
       - run: go vet ./...
       - run: go test -count=1 -race ./...
       - name: build binaries
-        run: |
-          VERSION=pr${{ github.event.pull_request.number }}-$(git rev-parse --short HEAD)
-          mkdir dist
-          for target in linux/amd64 linux/arm64 windows/amd64; do
-            os=${target%/*} arch=${target#*/} ext=
-            [ "$os" = windows ] && ext=.exe
-            for tool in adbgo fastbootgo; do
-              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
-                -ldflags "-s -w -X main.version=$VERSION" \
-                -o "dist/$tool-$os-$arch$ext" ./cmd/$tool
-            done
-          done
+        run: .github/scripts/build.sh "pr${{ github.event.pull_request.number }}-$(git rev-parse --short HEAD)"
       - uses: actions/upload-artifact@v4
         with:
-          name: platform-tools-go-pr${{ github.event.pull_request.number }}
-          path: dist/
+          name: platform-tools-go-linux-amd64
+          path: dist/linux-amd64/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-tools-go-linux-arm64
+          path: dist/linux-arm64/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-tools-go-windows-amd64
+          path: dist/windows-amd64/
           if-no-files-found: error
 
   windows:
