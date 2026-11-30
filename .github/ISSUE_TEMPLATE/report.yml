@@ -1,0 +1,95 @@
+name: Problem or verification report
+description: Report something that failed, or confirm that something works on your device
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Report type
+      options:
+        - Problem - it did not work
+        - Verification - it works
+    validations:
+      required: true
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - adbgo
+        - fastbootgo
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `adbgo version` or `fastbootgo version`
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran
+      placeholder: adbgo sideload update.zip
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Model, codename and Android version or ROM
+      placeholder: Pixel 5 (redfin), Android 17
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Device mode
+      options:
+        - Booted Android
+        - Recovery
+        - Sideload
+        - Bootloader (fastboot)
+        - fastbootd
+        - Emulator
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Connection
+      options:
+        - USB
+        - TCP
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: OS and version (distro and kernel on Linux), and CPU architecture
+      placeholder: Arch Linux, 6.12, x86_64 / Windows 11 24H2, x86_64
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened
+      description: For a problem, what you expected and what you got. For a verification, how you checked it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Terminal output, and the server log if you ran `adbgo server run`
+      render: text
+  - type: dropdown
+    id: stock
+    attributes:
+      label: Does the same thing work with stock adb / fastboot?
+      options:
+        - "Yes"
+        - "No"
+        - Not tried

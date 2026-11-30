@@ -1,0 +1,19 @@
+# Changelog
+
+## Unreleased
+
+### Builds
+- Linux amd64 and arm64, Windows amd64.
+
+### adbgo
+- Client and server speaking the stock adb protocol.
+- Devices over USB and TCP, with RSA key auth.
+- Wireless debugging over TLS for devices that already trust the key. Pairing is not built.
+- `devices`, `connect`, `disconnect`, `shell`, `push`, `pull`, `ls`, `install`, `logcat`, `forward`, `reverse`, `wait`, `sideload`, `reboot`, `server`, `version`.
+
+### fastbootgo
+- Devices over USB and TCP.
+- `devices`, `getvar`, `flash`, `erase`, `boot`, `update`, `flashall`, `fetch`, `logical`, `set-active`, `reboot`, `continue`, `oem`, `flashing`, `version`.
+- Raw and sparse images, split to fit the bootloader's download limit.
+- Logical partitions in fastbootd: create, resize, delete, and resize on flash.
+- Whole-build flashing from a zip or directory, with `android-info.txt` checks and `--dry-run`.

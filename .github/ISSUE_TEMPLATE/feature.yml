@@ -1,0 +1,33 @@
+name: Feature request
+description: Ask for a command or behaviour that does not exist yet
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - adbgo
+        - fastbootgo
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: What do you want it to do
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What you are trying to get done
+    validations:
+      required: true
+  - type: input
+    id: stock
+    attributes:
+      label: Stock equivalent
+      description: The stock adb / fastboot command that does this, if there is one
+      placeholder: adb forward tcp:8080 tcp:8080
