@@ -31,7 +31,7 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [--set-active[=S]] <command
   flashall [options] [dir]          flash a whole build from a directory
                                     (default $ANDROID_PRODUCT_OUT)
   boot <image>                      boot an image without flashing it
-  set-active <a|b|other>            choose the slot to boot (also set_active)
+  set-active <a|b|other>            choose the slot to boot
   reboot [bootloader|fastboot|recovery]
   continue                          continue the normal boot
   fetch [--slot S] <part> <file>    copy a partition to a file (fastbootd only)
@@ -46,6 +46,8 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [--set-active[=S]] <command
   with no S it activates the slot named by --slot, else the current one.
 update and flashall options: --slot S, --wipe, --dry-run, --force, --skip-reboot,
   --skip-secondary, --disable-verity, --disable-verification, --tmp DIR
+Deprecated stock spellings, accepted with a warning: set_active, reboot-bootloader,
+  reboot-recovery, reboot-fastboot, {create,delete,resize}-logical-partition
 Sizes are bytes, or take a K, M or G suffix. "reboot fastboot" enters fastbootd.
 Environment: FASTBOOT_DEVICE, then ANDROID_SERIAL, name the device when -s does not
 `
@@ -306,9 +308,21 @@ func devices() error {
 	return w.Flush()
 }
 
+// stockSpellings maps stock fastboot's command names to the ones used here.
+var stockSpellings = map[string][]string{
+	"set_active":               {"set-active"},
+	"reboot-bootloader":        {"reboot", "bootloader"},
+	"reboot-recovery":          {"reboot", "recovery"},
+	"reboot-fastboot":          {"reboot", "fastboot"},
+	"create-logical-partition": {"logical", "create"},
+	"delete-logical-partition": {"logical", "delete"},
+	"resize-logical-partition": {"logical", "resize"},
+}
+
 func dispatch(serial, cmd string, args []string, active *string) error {
-	if cmd == "set_active" {
-		cmd = "set-active"
+	if to, ok := stockSpellings[cmd]; ok {
+		fmt.Fprintf(os.Stderr, "fastbootgo: %s is deprecated and will be removed; use %s\n", cmd, strings.Join(to, " "))
+		cmd, args = to[0], append(to[1:len(to):len(to)], args...)
 	}
 	switch cmd {
 	case "devices":

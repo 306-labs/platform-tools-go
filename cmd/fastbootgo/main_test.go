@@ -45,3 +45,27 @@ func TestSetActive(t *testing.T) {
 		t.Fatalf("slot not switched before the reboot: %v", log[max(0, len(log)-4):])
 	}
 }
+
+func TestStockSpellings(t *testing.T) {
+	dev, err := fakefastboot.Start(fakefastboot.Options{MaxDownload: 1 << 20, Userspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"create-logical-partition", "odm_a", "4096"}, "create-logical-partition:odm_a:4096"},
+		{[]string{"resize-logical-partition", "odm_a", "8192"}, "resize-logical-partition:odm_a:8192"},
+		{[]string{"delete-logical-partition", "odm_a"}, "delete-logical-partition:odm_a"},
+		{[]string{"reboot-recovery"}, "reboot-recovery"},
+		{[]string{"reboot-fastboot"}, "reboot-fastboot"},
+		{[]string{"reboot-bootloader"}, "reboot-bootloader"},
+	} {
+		code := run(append([]string{"-s", "tcp:" + dev.Addr()}, tc.args...))
+		if log := dev.Log(); code != 0 || !slices.Contains(log, tc.want) {
+			t.Fatalf("%v: exit %d, device saw %v", tc.args, code, log)
+		}
+	}
+}
