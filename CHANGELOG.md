@@ -15,6 +15,7 @@
 - Devices over USB and TCP.
 - `FASTBOOT_DEVICE` picks the device, like stock; `devices` also lists it and `~/.fastboot/devices`.
 - `devices`, `getvar`, `flash`, `erase`, `boot`, `update`, `flashall`, `fetch`, `logical`, `set-active`, `reboot`, `continue`, `oem`, `flashing`, `version`.
+- Stock's `set_active` spelling and `--set-active[=S]` / `-a[S]`, alone or with another command.
 - Raw and sparse images, split to fit the bootloader's download limit.
 - Logical partitions in fastbootd: create, resize, delete, and resize on flash.
 - Whole-build flashing from a zip or directory, with `android-info.txt` checks and `--dry-run`.

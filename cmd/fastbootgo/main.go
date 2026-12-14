@@ -21,7 +21,7 @@ import (
 
 const usageText = `fastbootgo - Android fastboot, reimplemented
 
-Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] <command> [args]
+Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [--set-active[=S]] <command> [args]
 
   devices                           list USB devices in fastboot mode
   getvar <name>|all                 read a bootloader variable
@@ -31,7 +31,7 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] <command> [args]
   flashall [options] [dir]          flash a whole build from a directory
                                     (default $ANDROID_PRODUCT_OUT)
   boot <image>                      boot an image without flashing it
-  set-active <a|b|other>            choose the slot to boot
+  set-active <a|b|other>            choose the slot to boot (also set_active)
   reboot [bootloader|fastboot|recovery]
   continue                          continue the normal boot
   fetch [--slot S] <part> <file>    copy a partition to a file (fastbootd only)
@@ -42,6 +42,8 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] <command> [args]
   version                           print the fastbootgo version
 
 --slot takes a slot letter, "other" or "all"; the default is the active slot.
+--set-active[=S] (or -a[S]) switches slot once the command is done, or on its own;
+  with no S it activates the slot named by --slot, else the current one.
 update and flashall options: --slot S, --wipe, --dry-run, --force, --skip-reboot,
   --skip-secondary, --disable-verity, --disable-verification, --tmp DIR
 Sizes are bytes, or take a K, M or G suffix. "reboot fastboot" enters fastbootd.
@@ -58,13 +60,17 @@ func run(args []string) int {
 	fs := flag.NewFlagSet("fastbootgo", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usageText) }
 	serial := fs.String("s", envSerial(), "")
+	args, active := takeSetActive(args)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	args = fs.Args()
 	if len(args) == 0 {
-		fs.Usage()
-		return 2
+		if active == nil {
+			fs.Usage()
+			return 2
+		}
+		args = []string{""}
 	}
 	if args[0] == "help" {
 		fmt.Print(usageText)
@@ -74,7 +80,7 @@ func run(args []string) int {
 		fmt.Println("fastbootgo", version)
 		return 0
 	}
-	if err := dispatch(*serial, args[0], args[1:]); err != nil {
+	if err := dispatch(*serial, args[0], args[1:], active); err != nil {
 		fmt.Fprintln(os.Stderr, "fastbootgo:", err)
 		var u usageError
 		if errors.As(err, &u) {
@@ -83,6 +89,51 @@ func run(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// takeSetActive pulls stock fastboot's --set-active[=S] and -a[S] out of args.
+// The slot is nil when the option is absent and "" when it names no slot.
+// flag cannot parse an option whose value is optional, and stock takes the long
+// form anywhere on the line.
+func takeSetActive(args []string) (rest []string, slot *string) {
+	global := true
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		long := strings.TrimPrefix(a, "-")
+		switch {
+		case long == "-set-active":
+			slot = new(string)
+		case strings.HasPrefix(long, "-set-active="):
+			v := strings.TrimPrefix(long, "-set-active=")
+			slot = &v
+		case global && strings.HasPrefix(a, "-a"):
+			v := strings.TrimPrefix(a[2:], "=")
+			slot = &v
+		default:
+			rest = append(rest, a)
+			if global && (a == "-s" || a == "--s") && i+1 < len(args) {
+				i++
+				rest = append(rest, args[i])
+			} else if !strings.HasPrefix(a, "-") {
+				global = false
+			}
+		}
+	}
+	return rest, slot
+}
+
+// slotOption is the --slot value among a command's arguments.
+func slotOption(args []string) string {
+	for i, a := range args {
+		a = strings.TrimLeft(a, "-")
+		if v, ok := strings.CutPrefix(a, "slot="); ok {
+			return v
+		}
+		if a == "slot" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
 }
 
 type usageError string
@@ -255,10 +306,14 @@ func devices() error {
 	return w.Flush()
 }
 
-func dispatch(serial, cmd string, args []string) error {
+func dispatch(serial, cmd string, args []string, active *string) error {
+	if cmd == "set_active" {
+		cmd = "set-active"
+	}
 	switch cmd {
 	case "devices":
 		return devices()
+	case "":
 	case "getvar", "flash", "erase", "boot", "set-active", "reboot", "continue", "oem", "flashing", "fetch", "logical", "update", "flashall":
 	default:
 		return usageError("<command>; unknown command " + cmd)
@@ -269,12 +324,41 @@ func dispatch(serial, cmd string, args []string) error {
 	}
 	if cmd == "update" || cmd == "flashall" {
 		// The connection changes when the device reboots part-way.
-		c, err = update(c, reconnect, cmd, args)
+		c, err = update(c, reconnect, cmd, args, active)
 		c.Close()
 		return err
 	}
 	defer c.Close()
 
+	activate := func() error {
+		if active == nil {
+			return nil
+		}
+		target := *active
+		if target == "" {
+			target = slotOption(args)
+		}
+		slot, err := c.SetActive(target)
+		if err != nil {
+			return fmt.Errorf("setting the active slot: %w", err)
+		}
+		fmt.Println("active slot is now", slot)
+		return nil
+	}
+	// These leave fastboot, so the slot has to be switched first.
+	if cmd == "boot" || cmd == "reboot" || cmd == "continue" {
+		if err := activate(); err != nil {
+			return err
+		}
+		return command(c, cmd, args)
+	}
+	if err := command(c, cmd, args); err != nil {
+		return err
+	}
+	return activate()
+}
+
+func command(c *fastboot.Conn, cmd string, args []string) error {
 	switch cmd {
 	case "getvar":
 		if len(args) != 1 {
@@ -418,9 +502,13 @@ func flashReporter() (step func(part string, s fastboot.FlashStep), sent func(in
 	return
 }
 
-func update(c *fastboot.Conn, reconnect func() (*fastboot.Conn, error), cmd string, args []string) (*fastboot.Conn, error) {
+func update(c *fastboot.Conn, reconnect func() (*fastboot.Conn, error), cmd string, args []string, active *string) (*fastboot.Conn, error) {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	o := fastboot.UpdateOptions{}
+	// Without a slot --set-active means the flashed one, which Update activates anyway.
+	if active != nil {
+		o.Active = *active
+	}
 	fs.StringVar(&o.Slot, "slot", "", "")
 	fs.BoolVar(&o.Wipe, "wipe", false, "")
 	fs.BoolVar(&o.Wipe, "w", false, "")

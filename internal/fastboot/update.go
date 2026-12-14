@@ -285,6 +285,8 @@ func (c *Conn) CheckRequirements(androidInfo string) error {
 type UpdateOptions struct {
 	// Slot is "" for the active slot, a letter, "other" or "all".
 	Slot string
+	// Active is the slot to boot afterwards; "" leaves the flashed one active.
+	Active string
 	// Wipe erases user data after flashing.
 	Wipe bool
 	// WipeSuper replaces the super partition layout instead of merging into
@@ -524,8 +526,13 @@ func Update(c *Conn, pkg Package, o UpdateOptions) (*Conn, error) {
 		for i, t := range steps {
 			u.log("%2d. %s", i+1, t)
 		}
+		n := len(steps)
+		if o.Active != "" {
+			n++
+			u.log("%2d. set the active slot to %s", n, o.Active)
+		}
 		if !o.SkipReboot {
-			u.log("%2d. reboot", len(steps)+1)
+			u.log("%2d. reboot", n+1)
 		}
 		return u.c, nil
 	}
@@ -579,6 +586,13 @@ func Update(c *Conn, pkg Package, o UpdateOptions) (*Conn, error) {
 		if err != nil {
 			return u.c, err
 		}
+	}
+	if o.Active != "" {
+		s, err := u.c.SetActive(o.Active)
+		if err != nil {
+			return u.c, fmt.Errorf("setting the active slot: %w", err)
+		}
+		u.log("active slot is now %s", s)
 	}
 	if !o.SkipReboot {
 		u.log("rebooting")
