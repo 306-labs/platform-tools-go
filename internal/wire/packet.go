@@ -3,6 +3,7 @@ package wire
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -148,6 +149,14 @@ type TLSUpgrader interface {
 	UpgradeTLS(cfg *tls.Config, server bool) (tls.ConnectionState, error)
 }
 
+// prefixConn reads bytes that were already taken off the connection first.
+type prefixConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *prefixConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
 func (t *streamTransport) UpgradeTLS(cfg *tls.Config, server bool) (tls.ConnectionState, error) {
 	nc, ok := t.c.(net.Conn)
 	if !ok {
@@ -155,8 +164,10 @@ func (t *streamTransport) UpgradeTLS(cfg *tls.Config, server bool) (tls.Connecti
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.r.Buffered() != 0 {
-		return tls.ConnectionState{}, errors.New("adb: data received before the TLS handshake")
+	// The peer's ClientHello can arrive in the same read as its STLS packet.
+	if n := t.r.Buffered(); n != 0 {
+		early, _ := t.r.Peek(n)
+		nc = &prefixConn{Conn: nc, r: io.MultiReader(bytes.NewReader(bytes.Clone(early)), nc)}
 	}
 	var tc *tls.Conn
 	if server {
