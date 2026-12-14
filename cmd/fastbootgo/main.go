@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -44,7 +45,7 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] <command> [args]
 update and flashall options: --slot S, --wipe, --dry-run, --force, --skip-reboot,
   --skip-secondary, --disable-verity, --disable-verification, --tmp DIR
 Sizes are bytes, or take a K, M or G suffix. "reboot fastboot" enters fastbootd.
-Environment: ANDROID_SERIAL
+Environment: FASTBOOT_DEVICE, then ANDROID_SERIAL, name the device when -s does not
 `
 
 // Set by the release build with -ldflags "-X main.version=...".
@@ -56,7 +57,7 @@ func run(args []string) int {
 	consoleInit()
 	fs := flag.NewFlagSet("fastbootgo", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usageText) }
-	serial := fs.String("s", os.Getenv("ANDROID_SERIAL"), "")
+	serial := fs.String("s", envSerial(), "")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -190,19 +191,50 @@ func pickUSB(serial string) (usb.Info, error) {
 	case len(match) == 0 && serial != "":
 		return usb.Info{}, fmt.Errorf("no fastboot device with serial %s", serial)
 	case len(match) == 0:
-		return usb.Info{}, errors.New("no fastboot devices found on USB (network devices need -s tcp:<host[:port]>)")
+		return usb.Info{}, errors.New("no fastboot devices found on USB (network devices need -s tcp:<host[:port]> or FASTBOOT_DEVICE)")
 	case len(match) > 1:
 		return usb.Info{}, errors.New("more than one fastboot device; pick one with -s <serial> (see fastbootgo devices)")
 	}
 	return match[0], nil
 }
 
+// envSerial is the device named by the environment, in stock fastboot's order.
+func envSerial() string {
+	if s := os.Getenv("FASTBOOT_DEVICE"); s != "" {
+		return s
+	}
+	return os.Getenv("ANDROID_SERIAL")
+}
+
+// networkDevices lists the tcp: addresses there is reason to show: the one the
+// environment names, and those `fastboot connect` recorded in
+// ~/.fastboot/devices, which is the list stock fastboot shows.
+func networkDevices() []string {
+	var out []string
+	add := func(a string) {
+		a = strings.TrimSpace(a)
+		if !strings.HasPrefix(a, "tcp:") || slices.Contains(out, a) {
+			return
+		}
+		out = append(out, a)
+	}
+	add(envSerial())
+	if home, err := os.UserHomeDir(); err == nil {
+		b, _ := os.ReadFile(filepath.Join(home, ".fastboot", "devices"))
+		for _, line := range strings.Split(string(b), "\n") {
+			add(line)
+		}
+	}
+	return out
+}
+
 func devices() error {
 	infos, err := usb.List(usb.ProtocolFastbt)
-	if err != nil {
+	network := networkDevices()
+	if err != nil && (len(network) == 0 || !errors.Is(err, usb.ErrUnsupported)) {
 		return err
 	}
-	if len(infos) == 0 {
+	if len(infos) == 0 && len(network) == 0 {
 		fmt.Println("no fastboot devices on USB")
 		return nil
 	}
@@ -210,6 +242,15 @@ func devices() error {
 	fmt.Fprintln(w, "SERIAL\tPRODUCT\tUSB")
 	for _, i := range infos {
 		fmt.Fprintf(w, "%s\t%s\t%s\n", i.Serial, i.Product, i.Path)
+	}
+	for _, a := range network {
+		// Only the handshake: a command could sit behind another client's flash.
+		state := "offline"
+		if t, err := fastboot.DialTCP(strings.TrimPrefix(a, "tcp:")); err == nil {
+			t.Close()
+			state = "network"
+		}
+		fmt.Fprintf(w, "%s\t\t%s\n", a, state)
 	}
 	return w.Flush()
 }
