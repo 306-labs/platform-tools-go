@@ -245,6 +245,11 @@ func (c *Conn) sizeVar(name string) (int64, error) {
 	return n, nil
 }
 
+// PartitionSize is the size in bytes the device reports for a partition.
+func (c *Conn) PartitionSize(partition string) (int64, error) {
+	return c.sizeVar("partition-size:" + partition)
+}
+
 // Userspace reports whether the device is in fastbootd rather than the bootloader.
 func (c *Conn) Userspace() bool {
 	v, err := c.GetVar("is-userspace")
@@ -309,6 +314,48 @@ func (c *Conn) Fetch(partition string, w io.Writer, total func(int64), progress 
 	return nil
 }
 
+// Upload reads back what the device holds staged, usually the answer to an
+// oem command.
+func (c *Conn) Upload(w io.Writer, total func(int64), progress func(int64)) error {
+	if err := c.t.Send([]byte("upload")); err != nil {
+		return err
+	}
+	msg, err := c.wait("DATA")
+	if err != nil {
+		return err
+	}
+	n, err := strconv.ParseInt(msg, 16, 64)
+	if err != nil || n < 0 {
+		return fmt.Errorf("device offered %q bytes", msg)
+	}
+	if total != nil {
+		total(n)
+	}
+	if err := c.t.RecvData(w, n, progress); err != nil {
+		return fmt.Errorf("receiving data: %w", err)
+	}
+	_, err = c.wait("OKAY")
+	return err
+}
+
+// UpdateSuper sends a super_empty.img and has fastbootd apply its layout.
+// With wipe the layout replaces the old one instead of merging into it.
+func (c *Conn) UpdateSuper(r io.Reader, size int64, wipe bool) error {
+	name, err := c.GetVar("super-partition-name")
+	if err != nil {
+		return fmt.Errorf("device has no super partition: %w", err)
+	}
+	if err := c.Download(r, size, nil); err != nil {
+		return err
+	}
+	cmd := "update-super:" + name
+	if wipe {
+		cmd += ":wipe"
+	}
+	_, err = c.Command(cmd)
+	return err
+}
+
 // Stock fastboot never sends pieces above 1 GiB, whatever the device claims.
 const resparseLimit = 1 << 30
 
@@ -325,63 +372,89 @@ func (c *Conn) FlashImage(partition string, r io.ReaderAt, size int64, step func
 	if step == nil {
 		step = func(FlashStep) {}
 	}
-	limit, err := c.MaxDownloadSize()
+	if sparse.IsSparse(r) {
+		im, err := sparse.Parse(r, size)
+		if err != nil {
+			return err
+		}
+		return c.FlashSparse(partition, im, step, progress)
+	}
+	limit, err := c.downloadLimit()
 	if err != nil {
 		return err
 	}
-	if limit == 0 || limit > resparseLimit {
-		limit = resparseLimit
+	if size > limit {
+		im, err := sparse.FromRaw(r, size, sparse.DefaultBlockSize)
+		if err != nil {
+			return err
+		}
+		return c.FlashSparse(partition, im, step, progress)
 	}
+	if err := c.fitLogical(partition, size); err != nil {
+		return err
+	}
+	return c.flashRound(partition, FlashStep{Piece: 1, Pieces: 1, Size: size}, io.NewSectionReader(r, 0, size), step, progress)
+}
 
-	round := func(s FlashStep, data io.Reader) error {
-		s.Stage = "send"
-		step(s)
-		if err := c.Download(data, s.Size, progress); err != nil {
-			return err
-		}
-		s.Stage = "write"
-		step(s)
-		if err := c.Flash(partition); err != nil {
-			return err
-		}
-		s.Stage = "done"
-		step(s)
-		return nil
+// FlashSparse writes a sparse image, in as many pieces as the device's
+// download limit calls for.
+func (c *Conn) FlashSparse(partition string, im *sparse.Image, step func(FlashStep), progress func(int64)) error {
+	if step == nil {
+		step = func(FlashStep) {}
 	}
-
-	isSparse := sparse.IsSparse(r)
-	var im *sparse.Image
-	if isSparse {
-		if im, err = sparse.Parse(r, size); err != nil {
-			return err
-		}
+	limit, err := c.downloadLimit()
+	if err != nil {
+		return err
 	}
-	// A logical partition has to be made the size of what is about to land in it.
-	if c.IsLogical(partition) {
-		expanded := size
-		if isSparse {
-			expanded = int64(im.TotalBlocks) * int64(im.BlockSize)
-		}
-		if err := c.ResizeLogical(partition, expanded); err != nil {
-			return fmt.Errorf("resizing %s: %w", partition, err)
-		}
-	}
-	if !isSparse && size <= limit {
-		return round(FlashStep{Piece: 1, Pieces: 1, Size: size}, io.NewSectionReader(r, 0, size))
-	}
-	if !isSparse {
-		if im, err = sparse.FromRaw(r, size, sparse.DefaultBlockSize); err != nil {
-			return err
-		}
+	if err := c.fitLogical(partition, int64(im.TotalBlocks)*int64(im.BlockSize)); err != nil {
+		return err
 	}
 	pieces, err := im.Split(limit)
 	if err != nil {
 		return err
 	}
 	for i, p := range pieces {
-		if err := round(FlashStep{Piece: i + 1, Pieces: len(pieces), Size: p.Size()}, p.Reader()); err != nil {
+		if err := c.flashRound(partition, FlashStep{Piece: i + 1, Pieces: len(pieces), Size: p.Size()}, p.Reader(), step, progress); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func (c *Conn) downloadLimit() (int64, error) {
+	limit, err := c.MaxDownloadSize()
+	if err != nil {
+		return 0, err
+	}
+	if limit == 0 || limit > resparseLimit {
+		limit = resparseLimit
+	}
+	return limit, nil
+}
+
+// A logical partition has to be made the size of what is about to land in it.
+func (c *Conn) fitLogical(partition string, size int64) error {
+	if !c.IsLogical(partition) {
+		return nil
+	}
+	if err := c.ResizeLogical(partition, size); err != nil {
+		return fmt.Errorf("resizing %s: %w", partition, err)
+	}
+	return nil
+}
+
+func (c *Conn) flashRound(partition string, s FlashStep, data io.Reader, step func(FlashStep), progress func(int64)) error {
+	s.Stage = "send"
+	step(s)
+	if err := c.Download(data, s.Size, progress); err != nil {
+		return err
+	}
+	s.Stage = "write"
+	step(s)
+	if err := c.Flash(partition); err != nil {
+		return err
+	}
+	s.Stage = "done"
+	step(s)
 	return nil
 }

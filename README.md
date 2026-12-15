@@ -83,6 +83,10 @@ Tested on a Pixel 5 over USB: adbgo in recovery, fastbootgo in the bootloader.
 | fastbootgo | `getvar`, `erase`, `boot`, `set-active`, `continue`, `oem`, `flashing` | fake bootloader, TCP |
 | fastbootgo | `flash --slot`, other `reboot` targets | fake bootloader, TCP |
 | fastbootgo | `--set-active[=S]`, `-a[S]` | fake bootloader, TCP |
+| fastbootgo | `connect`, `disconnect`, `stage`, `get_staged`, `gsi`, `snapshot-update`, `wipe-super` | fake fastbootd, TCP |
+| fastbootgo | `format` (ext4, f2fs) with distro `mke2fs` / `mkfs.f2fs` | fake bootloader, TCP; result passes `e2fsck` / `fsck.f2fs` |
+| fastbootgo | `-w` alone, before a command and on `update` / `flashall`: erase, then format | fake bootloader, TCP |
+| fastbootgo | `boot` and `flash:raw` from a kernel and ramdisk, header versions 0 to 4 | fake bootloader, TCP; images byte-identical to stock fastboot's |
 | fastbootgo | Deprecated stock spellings: `set_active`, `reboot-bootloader`, `reboot-recovery`, `reboot-fastboot`, `{create,delete,resize}-logical-partition` | fake bootloader and fastbootd, TCP |
 | fastbootgo | Waiting for a device that is not there yet | fake bootloader, TCP; USB untested |
 | fastbootgo | Sparse image splitting | fake bootloader, TCP |
@@ -93,7 +97,7 @@ Tested on a Pixel 5 over USB: adbgo in recovery, fastbootgo in the bootloader.
 ### Not built
 
 - adbgo: wireless pairing (`pair`), finding devices on the network (mDNS)
-- fastbootgo: `format`, building a full super image on the host, UDP
+- fastbootgo: building a full super image on the host (so `wipe-super` needs fastbootd), UDP
 - macOS
 
 ## Reporting

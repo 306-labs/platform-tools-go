@@ -2,9 +2,11 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,7 +23,7 @@ import (
 
 const usageText = `fastbootgo - Android fastboot, reimplemented
 
-Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [--set-active[=S]] <command> [args]
+Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [-w] [--set-active[=S]] <command> [args]
 
   devices                           list USB devices in fastboot mode
   getvar <name>|all                 read a bootloader variable
@@ -30,8 +32,22 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [--set-active[=S]] <command
   update [options] <update.zip>     flash a whole build from a zip
   flashall [options] [dir]          flash a whole build from a directory
                                     (default $ANDROID_PRODUCT_OUT)
-  boot <image>                      boot an image without flashing it
+  format [options] <part>           make an empty ext4 or f2fs filesystem on a
+                                    partition (needs mke2fs or make_f2fs)
+  boot [options] <image>            boot an image without flashing it
+  boot [options] <kernel> [ramdisk [second]]
+                                    build a boot image and boot it
+  flash:raw [options] <part> <kernel> [ramdisk [second]]
+                                    build a boot image and flash it
   set-active <a|b|other>            choose the slot to boot
+  connect <host[:port]>             remember a network device for "devices"
+  disconnect [host[:port]]          forget one network device, or all of them
+  stage <file>                      send a file for the next oem command to use
+  get_staged <file>                 save what the last command left staged
+  snapshot-update cancel|merge      cancel or finish a pending system update
+  gsi wipe|disable|status           manage a GSI install (fastbootd only)
+  wipe-super [super_empty.img]      reset the super partition layout (fastbootd
+                                    only; default $ANDROID_PRODUCT_OUT/super_empty.img)
   reboot [bootloader|fastboot|recovery]
   continue                          continue the normal boot
   fetch [--slot S] <part> <file>    copy a partition to a file (fastbootd only)
@@ -44,10 +60,18 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [--set-active[=S]] <command
 --slot takes a slot letter, "other" or "all"; the default is the active slot.
 --set-active[=S] (or -a[S]) switches slot once the command is done, or on its own;
   with no S it activates the slot named by --slot, else the current one.
-update and flashall options: --slot S, --wipe, --dry-run, --force, --skip-reboot,
+-w before a command, or on its own, wipes userdata, cache and metadata first: each
+  is erased, then formatted when it is ext4 or f2fs (--fs-options applies).
+update and flashall options: --slot S, --wipe, --fs-options LIST, --dry-run, --force, --skip-reboot,
   --skip-secondary, --disable-verity, --disable-verification, --tmp DIR
+format options: --slot S, --fs ext4|f2fs, --size N, --fs-options casefold,projid,compress
+boot and flash:raw options, also taken before the command: --cmdline S, --dtb FILE,
+  --base, --kernel-offset, --ramdisk-offset, --tags-offset, --dtb-offset (hex),
+  --page-size N, --header-version N, --os-version A.B.C, --os-patch-level YYYY-MM-DD;
+  flash:raw also takes --slot S
 Deprecated stock spellings, accepted with a warning: set_active, reboot-bootloader,
-  reboot-recovery, reboot-fastboot, {create,delete,resize}-logical-partition
+  reboot-recovery, reboot-fastboot, {create,delete,resize}-logical-partition,
+  format:FS:SIZE
 Sizes are bytes, or take a K, M or G suffix. "reboot fastboot" enters fastbootd.
 With no device in fastboot mode a command waits for one; Ctrl-C gives up.
 Environment: FASTBOOT_DEVICE, then ANDROID_SERIAL, name the device when -s does not
@@ -63,13 +87,18 @@ func run(args []string) int {
 	fs := flag.NewFlagSet("fastbootgo", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usageText) }
 	serial := fs.String("s", envSerial(), "")
+	bootOpts = &bootFlags{o: fastboot.DefaultBootImage()}
+	bootOpts.register(fs)
+	wipeOpts = wipeFlags{}
+	fs.BoolVar(&wipeOpts.wipe, "w", false, "")
+	fs.StringVar(&wipeOpts.fsOptions, "fs-options", "", "")
 	args, active := takeSetActive(args)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	args = fs.Args()
 	if len(args) == 0 {
-		if active == nil {
+		if active == nil && !wipeOpts.wipe {
 			fs.Usage()
 			return 2
 		}
@@ -315,8 +344,8 @@ func networkDevices() []string {
 		out = append(out, a)
 	}
 	add(envSerial())
-	if home, err := os.UserHomeDir(); err == nil {
-		b, _ := os.ReadFile(filepath.Join(home, ".fastboot", "devices"))
+	if path, err := devicesFile(); err == nil {
+		b, _ := os.ReadFile(path)
 		for _, line := range strings.Split(string(b), "\n") {
 			add(line)
 		}
@@ -351,6 +380,17 @@ func devices() error {
 	return w.Flush()
 }
 
+// bootOpts and wipeOpts are reset by every run.
+var bootOpts *bootFlags
+
+// wipeFlags are stock's -w and --fs-options, taken before the command.
+type wipeFlags struct {
+	wipe      bool
+	fsOptions string
+}
+
+var wipeOpts wipeFlags
+
 // stockSpellings maps stock fastboot's command names to the ones used here.
 var stockSpellings = map[string][]string{
 	"set_active":               {"set-active"},
@@ -367,10 +407,20 @@ func dispatch(serial, cmd string, args []string, active *string) error {
 		fmt.Fprintf(os.Stderr, "fastbootgo: %s is deprecated and will be removed; use %s\n", cmd, strings.Join(to, " "))
 		cmd, args = to[0], append(to[1:len(to):len(to)], args...)
 	}
+	if strings.HasPrefix(cmd, "format:") {
+		opts, err := stockFormat(cmd)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "fastbootgo: %s is deprecated and will be removed; use %s\n", cmd, strings.Join(append([]string{"format"}, opts...), " "))
+		cmd, args = "format", append(opts, args...)
+	}
 	switch cmd {
 	case "devices":
 		return devices()
-	case "":
+	case "connect", "disconnect":
+		return network(cmd, args)
+	case "", "format", "flash:raw", "stage", "get_staged", "snapshot-update", "gsi", "wipe-super":
 	case "getvar", "flash", "erase", "boot", "set-active", "reboot", "continue", "oem", "flashing", "fetch", "logical", "update", "flashall":
 	default:
 		return usageError("<command>; unknown command " + cmd)
@@ -387,6 +437,15 @@ func dispatch(serial, cmd string, args []string, active *string) error {
 	}
 	defer c.Close()
 
+	if wipeOpts.wipe {
+		opts, err := parseFSOptions(wipeOpts.fsOptions)
+		if err != nil {
+			return err
+		}
+		if err := wipe(c, opts); err != nil {
+			return err
+		}
+	}
 	activate := func() error {
 		if active == nil {
 			return nil
@@ -449,17 +508,21 @@ func command(c *fastboot.Conn, cmd string, args []string) error {
 			}
 			fmt.Println("erased", p)
 		}
+	case "format":
+		return format(c, args)
 	case "boot":
-		if len(args) != 1 {
-			return usageError("boot <image>")
+		fs := flag.NewFlagSet("boot", flag.ContinueOnError)
+		bootOpts.register(fs)
+		if err := fs.Parse(args); err != nil || fs.NArg() < 1 || fs.NArg() > 3 {
+			return usageError("boot " + bootUsage)
 		}
-		f, size, err := openImage(args[0])
+		img, err := bootOpts.bootable(fs.Args())
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		p := newProgress("sending " + args[0])
-		err = c.Download(f, size, p.add)
+		p := newProgress("sending " + fs.Arg(0))
+		p.total = int64(len(img))
+		err = c.Download(bytes.NewReader(img), int64(len(img)), p.add)
 		p.clear()
 		if err != nil {
 			return err
@@ -467,7 +530,32 @@ func command(c *fastboot.Conn, cmd string, args []string) error {
 		if _, err := c.Command("boot"); err != nil {
 			return err
 		}
-		fmt.Println("booting", args[0])
+		fmt.Println("booting", fs.Arg(0))
+	case "flash:raw":
+		fs := flag.NewFlagSet("flash:raw", flag.ContinueOnError)
+		slot := fs.String("slot", "", "")
+		bootOpts.register(fs)
+		if err := fs.Parse(args); err != nil || fs.NArg() < 2 || fs.NArg() > 4 {
+			return usageError("flash:raw [--slot S] <partition> " + bootUsage)
+		}
+		img, err := bootOpts.bootable(fs.Args()[1:])
+		if err != nil {
+			return err
+		}
+		parts, err := c.Partitions(fs.Arg(0), *slot)
+		if err != nil {
+			return err
+		}
+		for _, part := range parts {
+			start := time.Now()
+			step, progress, finish := flashReporter()
+			err := c.FlashImage(part, bytes.NewReader(img), int64(len(img)), func(s fastboot.FlashStep) { step(part, s) }, progress)
+			total := finish()
+			if err != nil {
+				return fmt.Errorf("flashing %s: %w", part, err)
+			}
+			fmt.Printf("flashed %s: %s in %s\n", part, humanSize(total), time.Since(start).Round(time.Millisecond))
+		}
 	case "set-active":
 		if len(args) != 1 {
 			return usageError("set-active <a|b|other>")
@@ -494,6 +582,59 @@ func command(c *fastboot.Conn, cmd string, args []string) error {
 		return err
 	case "fetch":
 		return fetch(c, args)
+	case "stage":
+		if len(args) != 1 {
+			return usageError("stage <file>")
+		}
+		f, size, err := openImage(args[0])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		p := newProgress("sending " + args[0])
+		p.total = size
+		err = c.Download(f, size, p.add)
+		p.clear()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("staged %s: %s\n", args[0], humanSize(size))
+	case "get_staged":
+		if len(args) != 1 {
+			return usageError("get_staged <file>")
+		}
+		out, err := os.Create(args[0])
+		if err != nil {
+			return err
+		}
+		p := newProgress("receiving " + args[0])
+		err = c.Upload(out, func(n int64) { p.total = n }, p.add)
+		p.clear()
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(args[0])
+			return err
+		}
+		fmt.Printf("saved %s: %s\n", args[0], humanSize(p.done))
+	case "snapshot-update":
+		if len(args) != 1 || (args[0] != "cancel" && args[0] != "merge") {
+			return usageError("snapshot-update cancel|merge")
+		}
+		_, err := c.Command("snapshot-update:" + args[0])
+		return err
+	case "gsi":
+		if len(args) != 1 || (args[0] != "wipe" && args[0] != "disable" && args[0] != "status") {
+			return usageError("gsi wipe|disable|status")
+		}
+		if !c.Userspace() {
+			return errors.New("gsi only works in fastbootd; run: fastbootgo reboot fastboot")
+		}
+		_, err := c.Command("gsi:" + args[0])
+		return err
+	case "wipe-super":
+		return wipeSuper(c, args)
 	case "logical":
 		return logical(c, args)
 	case "oem", "flashing":
@@ -507,6 +648,111 @@ func command(c *fastboot.Conn, cmd string, args []string) error {
 		if msg != "" {
 			fmt.Println(msg)
 		}
+	}
+	return nil
+}
+
+func wipeSuper(c *fastboot.Conn, args []string) error {
+	if len(args) > 1 {
+		return usageError("wipe-super [super_empty.img]")
+	}
+	var image string
+	if len(args) == 1 {
+		image = args[0]
+	} else if out := os.Getenv("ANDROID_PRODUCT_OUT"); out != "" {
+		image = filepath.Join(out, "super_empty.img")
+	} else {
+		return errors.New("no super_empty.img given and ANDROID_PRODUCT_OUT is not set")
+	}
+	// The bootloader would need a whole super image built on the host.
+	if !c.Userspace() {
+		return errors.New("wipe-super only works in fastbootd; run: fastbootgo reboot fastboot")
+	}
+	f, size, err := openImage(image)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := c.UpdateSuper(f, size, true); err != nil {
+		return err
+	}
+	fmt.Println("wiped the super partition layout")
+	return nil
+}
+
+func devicesFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".fastboot", "devices"), nil
+}
+
+// network adds or removes a line of ~/.fastboot/devices, the list stock
+// fastboot's connect and disconnect keep.
+func network(cmd string, args []string) error {
+	if len(args) > 1 || (cmd == "connect" && len(args) == 0) {
+		return usageError("connect <host[:port]> | disconnect [host[:port]]")
+	}
+	path, err := devicesFile()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fmt.Println("disconnected all network devices")
+		return nil
+	}
+	host := strings.TrimPrefix(args[0], "tcp:")
+	if strings.HasPrefix(host, "udp:") {
+		return errors.New("fastboot over UDP is not supported")
+	}
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		host = net.JoinHostPort(host, fastboot.DefaultTCPPort)
+	}
+	addr := "tcp:" + host
+
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var lines []string
+	known := false
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		if l == addr {
+			known = true
+			if cmd == "disconnect" {
+				continue
+			}
+		}
+		lines = append(lines, l)
+	}
+	if cmd == "connect" {
+		t, err := fastboot.DialTCP(host)
+		if err != nil {
+			return err
+		}
+		t.Close()
+		if !known {
+			lines = append(lines, addr)
+		}
+	} else if !known {
+		return fmt.Errorf("%s is not a connected device", addr)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(append(lines, ""), "\n")), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("%sed %s\n", cmd, addr)
+	if cmd == "connect" {
+		fmt.Println("use it with -s", addr)
 	}
 	return nil
 }
@@ -567,8 +813,10 @@ func update(c *fastboot.Conn, reconnect func() (*fastboot.Conn, error), cmd stri
 		o.Active = *active
 	}
 	fs.StringVar(&o.Slot, "slot", "", "")
-	fs.BoolVar(&o.Wipe, "wipe", false, "")
-	fs.BoolVar(&o.Wipe, "w", false, "")
+	o.Wipe = wipeOpts.wipe
+	fs.BoolVar(&o.Wipe, "wipe", o.Wipe, "")
+	fs.BoolVar(&o.Wipe, "w", o.Wipe, "")
+	fs.StringVar(&wipeOpts.fsOptions, "fs-options", wipeOpts.fsOptions, "")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "")
 	fs.BoolVar(&o.Force, "force", false, "")
 	fs.BoolVar(&o.SkipReboot, "skip-reboot", false, "")
@@ -634,13 +882,18 @@ func update(c *fastboot.Conn, reconnect func() (*fastboot.Conn, error), cmd stri
 		flashed()
 		fmt.Println(msg)
 	}
+	fsOpts, err := parseFSOptions(wipeOpts.fsOptions)
+	if err != nil {
+		return c, err
+	}
+	o.Format = func(c *fastboot.Conn, part, typ string) error { return formatPartition(c, part, typ, fsOpts) }
 	o.Reconnect = func() (*fastboot.Conn, error) {
 		fmt.Println("waiting for the device to come back")
 		return reconnect()
 	}
 
 	start := time.Now()
-	c, err := fastboot.Update(c, pkg, o)
+	c, err = fastboot.Update(c, pkg, o)
 	finish()
 	if err != nil {
 		return c, err

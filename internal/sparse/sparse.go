@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 )
 
 const (
@@ -147,6 +148,64 @@ func FromRaw(r io.ReaderAt, size int64, blockSize uint32) (*Image, error) {
 		im.Chunks = []Chunk{{Type: ChunkRaw, Blocks: uint32(blocks), src: zeroPad{r, size}}}
 	}
 	return im, nil
+}
+
+type extent struct{ start, end int64 }
+
+// FromFile wraps a plain image file like FromRaw, but leaves out the ranges
+// that were never written to it and stores all-zero blocks as fill chunks.
+// It suits a freshly made filesystem, which is mostly holes.
+func FromFile(f *os.File, size int64, blockSize uint32) (*Image, error) {
+	bs := int64(blockSize)
+	blocks := (size + bs - 1) / bs
+	if blocks > 0xffffffff {
+		return nil, errors.New("sparse: image too large")
+	}
+	im := &Image{BlockSize: blockSize, TotalBlocks: uint32(blocks)}
+	src := zeroPad{f, size}
+	add := func(typ uint16, block, n int64) {
+		if n <= 0 {
+			return
+		}
+		if last := len(im.Chunks) - 1; last >= 0 && im.Chunks[last].Type == typ {
+			im.Chunks[last].Blocks += uint32(n)
+			return
+		}
+		im.Chunks = append(im.Chunks, Chunk{Type: typ, Blocks: uint32(n), src: src, off: block * bs})
+	}
+
+	var pos int64
+	buf := make([]byte, 256*bs)
+	for _, e := range dataExtents(f, size) {
+		first, end := max(e.start/bs, pos), min((e.end+bs-1)/bs, blocks)
+		add(ChunkDontCare, pos, first-pos)
+		for b := first; b < end; {
+			n := min(end-b, int64(len(buf))/bs)
+			if _, err := src.ReadAt(buf[:n*bs], b*bs); err != nil {
+				return nil, err
+			}
+			for i := int64(0); i < n; i++ {
+				typ := uint16(ChunkRaw)
+				if isZero(buf[i*bs : (i+1)*bs]) {
+					typ = ChunkFill
+				}
+				add(typ, b+i, 1)
+			}
+			b += n
+		}
+		pos = max(pos, end)
+	}
+	add(ChunkDontCare, pos, blocks-pos)
+	return im, nil
+}
+
+func isZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Reader streams the encoded image.

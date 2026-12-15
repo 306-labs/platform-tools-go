@@ -16,6 +16,10 @@
 - Devices over USB and TCP.
 - `FASTBOOT_DEVICE` picks the device, like stock; `devices` also lists it and `~/.fastboot/devices`.
 - `devices`, `getvar`, `flash`, `erase`, `boot`, `update`, `flashall`, `fetch`, `logical`, `set-active`, `reboot`, `continue`, `oem`, `flashing`, `version`.
+- `format` for ext4 and f2fs, using `mke2fs` / `make_f2fs` from next to the binary or `PATH`; only the written parts of the new filesystem are sent.
+- `-w` formats userdata, cache and metadata after erasing them, like stock, and works on its own or before any command.
+- `boot` and `flash:raw` build a boot image from a kernel, ramdisk, second stage and dtb, with stock's header options.
+- `connect`, `disconnect`, `stage`, `get_staged`, `gsi`, `snapshot-update`, `wipe-super`.
 - A command waits for its device to show up, like stock, instead of failing when none is in fastboot mode.
 - `--set-active[=S]` / `-a[S]`, alone or with another command.
 - Stock's `set_active`, `reboot-bootloader`, `reboot-recovery`, `reboot-fastboot` and `{create,delete,resize}-logical-partition` spellings work but warn: they are deprecated and will be dropped.

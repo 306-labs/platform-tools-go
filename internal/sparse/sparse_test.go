@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"io"
+	"os"
 	"testing"
 )
 
@@ -171,5 +172,54 @@ func TestParseRejectsGarbage(t *testing.T) {
 		if _, err := Parse(bytes.NewReader(b), int64(len(b))); err == nil {
 			t.Errorf("%s: corrupt image accepted", name)
 		}
+	}
+}
+
+func TestFromFile(t *testing.T) {
+	const bs = DefaultBlockSize
+	f, err := os.CreateTemp(t.TempDir(), "img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// Data, written zeros, a hole, data again, and a hole to the end.
+	want := make([]byte, 40*bs+100)
+	copy(want[0:], bytes.Repeat([]byte{1}, 2*bs))
+	copy(want[20*bs:], bytes.Repeat([]byte{2}, bs+7))
+	f.WriteAt(want[:4*bs], 0)
+	f.WriteAt(want[20*bs:21*bs+7], 20*bs)
+	if err := f.Truncate(int64(len(want))); err != nil {
+		t.Fatal(err)
+	}
+
+	im, err := FromFile(f, int64(len(want)), bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw, blocks uint32
+	for _, c := range im.Chunks {
+		blocks += c.Blocks
+		if c.Type == ChunkRaw {
+			raw += c.Blocks
+		}
+	}
+	if blocks != 41 || im.TotalBlocks != 41 || raw != 4 {
+		t.Fatalf("%d blocks, %d of them raw: %+v", blocks, raw, im.Chunks)
+	}
+	// Round-trip through the encoding onto a dirty target.
+	enc, err := io.ReadAll(im.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := Parse(bytes.NewReader(enc), int64(len(enc)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := &buf{b: make([]byte, 41*bs)}
+	if err := back.Unsparse(got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.b[:len(want)], want) {
+		t.Fatal("contents changed")
 	}
 }

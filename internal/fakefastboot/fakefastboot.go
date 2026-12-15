@@ -47,6 +47,8 @@ type Device struct {
 	// logical holds the current size of each logical partition.
 	logical map[string]int64
 	active  string
+	// staged is the last download; like device memory it outlives a connection.
+	staged []byte
 	// userspace is whether the device is currently in fastbootd.
 	userspace bool
 	superWipe bool
@@ -123,6 +125,13 @@ func (d *Device) SuperWiped() bool {
 	return d.superWipe
 }
 
+// Staged returns the last download.
+func (d *Device) Staged() []byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return bytes.Clone(d.staged)
+}
+
 func (d *Device) ActiveSlot() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -160,9 +169,6 @@ func (d *Device) vars() map[string]string {
 			v["has-slot:"+p] = "no"
 		}
 	}
-	for k, val := range d.o.Vars {
-		v[k] = val
-	}
 	for p := range d.parts {
 		v["partition-size:"+p] = fmt.Sprintf("0x%x", d.size(p))
 		v["partition-type:"+p] = "raw"
@@ -170,6 +176,9 @@ func (d *Device) vars() map[string]string {
 			_, logical := d.logical[p]
 			v["is-logical:"+p] = map[bool]string{true: "yes", false: "no"}[logical]
 		}
+	}
+	for k, val := range d.o.Vars {
+		v[k] = val
 	}
 	return v
 }
@@ -239,7 +248,6 @@ func (d *Device) serve(nc net.Conn) {
 			reply("OKAY", "")
 		}
 	}
-	var staged []byte
 	for {
 		msg, err := t.Recv()
 		if err != nil {
@@ -254,6 +262,7 @@ func (d *Device) serve(nc net.Conn) {
 		d.log = append(d.log, cmd)
 		vars := d.vars()
 		userspace := d.userspace
+		staged := d.staged
 		d.mu.Unlock()
 
 		switch {
@@ -284,6 +293,9 @@ func (d *Device) serve(nc net.Conn) {
 			if _, err := io.ReadFull(t, staged); err != nil {
 				return
 			}
+			d.mu.Lock()
+			d.staged = staged
+			d.mu.Unlock()
 			reply("OKAY", "")
 		case name == "flash":
 			d.mu.Lock()
@@ -388,7 +400,20 @@ func (d *Device) serve(nc net.Conn) {
 				d.mu.Unlock()
 				reply("OKAY", "")
 			}
-		case cmd == "snapshot-update:cancel":
+		case cmd == "snapshot-update:cancel", userspace && cmd == "snapshot-update:merge":
+			reply("OKAY", "")
+		case cmd == "upload":
+			if staged == nil {
+				reply("FAIL", "nothing staged")
+				continue
+			}
+			reply("DATA", fmt.Sprintf("%08x", len(staged)))
+			if t.SendData(bytes.NewReader(staged), int64(len(staged)), nil) != nil {
+				return
+			}
+			reply("OKAY", "")
+		case userspace && name == "gsi":
+			reply("INFO", "gsi "+arg)
 			reply("OKAY", "")
 		case d.o.Dynamic != nil && (cmd == "reboot-fastboot" || cmd == "reboot-bootloader"):
 			reply("OKAY", "")

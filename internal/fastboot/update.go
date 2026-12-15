@@ -282,6 +282,10 @@ func (c *Conn) CheckRequirements(androidInfo string) error {
 	return nil
 }
 
+// Formattable reports whether a partition-type names a filesystem that can
+// be made on the host.
+func Formattable(fsType string) bool { return fsType == "ext4" || fsType == "f2fs" }
+
 type UpdateOptions struct {
 	// Slot is "" for the active slot, a letter, "other" or "all".
 	Slot string
@@ -289,6 +293,9 @@ type UpdateOptions struct {
 	Active string
 	// Wipe erases user data after flashing.
 	Wipe bool
+	// Format puts an empty filesystem back on a wiped ext4 or f2fs partition.
+	// Without it a wipe only erases.
+	Format func(c *Conn, partition, fsType string) error
 	// WipeSuper replaces the super partition layout instead of merging into
 	// it, which drops the other slot's logical partitions.
 	WipeSuper bool
@@ -449,19 +456,8 @@ func (u *updater) updateSuper(rest []task) error {
 		return err
 	}
 	defer f.Close()
-	name, err := u.c.GetVar("super-partition-name")
-	if err != nil {
-		return fmt.Errorf("device has no super partition: %w", err)
-	}
-	u.log("updating the %s partition layout", name)
-	if err := u.c.Download(io.NewSectionReader(f, 0, size), size, nil); err != nil {
-		return err
-	}
-	cmd := "update-super:" + name
-	if u.o.WipeSuper {
-		cmd += ":wipe"
-	}
-	if _, err := u.c.Command(cmd); err != nil {
+	u.log("updating the super partition layout")
+	if err := u.c.UpdateSuper(io.NewSectionReader(f, 0, size), size, u.o.WipeSuper); err != nil {
 		return err
 	}
 	// Shrink every logical partition about to be flashed first, so the new
@@ -573,8 +569,9 @@ func Update(c *Conn, pkg Package, o UpdateOptions) (*Conn, error) {
 			err = u.updateSuper(steps[i+1:])
 		case "erase":
 			names, perr := u.c.Partitions(t.part, "")
+			var fsType string
 			if perr == nil {
-				_, perr = u.c.GetVar("partition-type:" + names[0])
+				fsType, perr = u.c.GetVar("partition-type:" + names[0])
 			}
 			if perr != nil {
 				u.log("skipping erase of %s: the device has no such partition", t.part)
@@ -582,6 +579,14 @@ func Update(c *Conn, pkg Package, o UpdateOptions) (*Conn, error) {
 			}
 			u.log("erasing %s", names[0])
 			err = u.c.Erase(names[0])
+			if err == nil && t.ifWipe && o.Format != nil && Formattable(fsType) {
+				u.log("formatting %s as %s", names[0], fsType)
+				// The partition is already empty, and most devices format
+				// it themselves on the next boot, so this is not fatal.
+				if ferr := o.Format(u.c, names[0], fsType); ferr != nil {
+					u.log("could not format %s, it stays erased: %v", names[0], ferr)
+				}
+			}
 		}
 		if err != nil {
 			return u.c, err
