@@ -1,8 +1,12 @@
 package main
 
 import (
+	"io"
+	"net"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/306-labs/platform-tools-go/internal/fakefastboot"
 )
@@ -67,5 +71,49 @@ func TestStockSpellings(t *testing.T) {
 		if log := dev.Log(); code != 0 || !slices.Contains(log, tc.want) {
 			t.Fatalf("%v: exit %d, device saw %v", tc.args, code, log)
 		}
+	}
+}
+
+// A bridge with no device behind it accepts and hangs up; the command has to
+// wait for the device instead of failing on the handshake.
+func TestWaitsForDevice(t *testing.T) {
+	dev, err := fakefastboot.Start(fakefastboot.Options{MaxDownload: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var refused atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if refused.Add(1) <= 3 {
+				c.Close()
+				continue
+			}
+			up, err := net.Dial("tcp", dev.Addr())
+			if err != nil {
+				c.Close()
+				continue
+			}
+			go func() { io.Copy(up, c); up.Close() }()
+			go func() { io.Copy(c, up); c.Close() }()
+		}
+	}()
+
+	waitInterval = 10 * time.Millisecond
+	defer func() { waitInterval = time.Second }()
+	if code := run([]string{"-s", "tcp:" + ln.Addr().String(), "set-active", "b"}); code != 0 || dev.ActiveSlot() != "b" {
+		t.Fatalf("exit %d, active slot %s", code, dev.ActiveSlot())
+	}
+	if n := refused.Load(); n != 4 {
+		t.Fatalf("%d connections, want 4", n)
 	}
 }

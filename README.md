@@ -84,6 +84,7 @@ Tested on a Pixel 5 over USB: adbgo in recovery, fastbootgo in the bootloader.
 | fastbootgo | `flash --slot`, other `reboot` targets | fake bootloader, TCP |
 | fastbootgo | `--set-active[=S]`, `-a[S]` | fake bootloader, TCP |
 | fastbootgo | Deprecated stock spellings: `set_active`, `reboot-bootloader`, `reboot-recovery`, `reboot-fastboot`, `{create,delete,resize}-logical-partition` | fake bootloader and fastbootd, TCP |
+| fastbootgo | Waiting for a device that is not there yet | fake bootloader, TCP; USB untested |
 | fastbootgo | Sparse image splitting | fake bootloader, TCP |
 | fastbootgo | `fetch`, `logical`, resizing a logical partition on flash | fake fastbootd, TCP; same commands as stock fastboot |
 | fastbootgo | `update`, `flashall` | fake device, TCP; same commands as stock fastboot 34.0.4 |

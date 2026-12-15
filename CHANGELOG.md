@@ -15,6 +15,7 @@
 - Devices over USB and TCP.
 - `FASTBOOT_DEVICE` picks the device, like stock; `devices` also lists it and `~/.fastboot/devices`.
 - `devices`, `getvar`, `flash`, `erase`, `boot`, `update`, `flashall`, `fetch`, `logical`, `set-active`, `reboot`, `continue`, `oem`, `flashing`, `version`.
+- A command waits for its device to show up, like stock, instead of failing when none is in fastboot mode.
 - `--set-active[=S]` / `-a[S]`, alone or with another command.
 - Stock's `set_active`, `reboot-bootloader`, `reboot-recovery`, `reboot-fastboot` and `{create,delete,resize}-logical-partition` spellings work but warn: they are deprecated and will be dropped.
 - Raw and sparse images, split to fit the bootloader's download limit.

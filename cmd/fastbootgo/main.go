@@ -49,6 +49,7 @@ update and flashall options: --slot S, --wipe, --dry-run, --force, --skip-reboot
 Deprecated stock spellings, accepted with a warning: set_active, reboot-bootloader,
   reboot-recovery, reboot-fastboot, {create,delete,resize}-logical-partition
 Sizes are bytes, or take a K, M or G suffix. "reboot fastboot" enters fastbootd.
+With no device in fastboot mode a command waits for one; Ctrl-C gives up.
 Environment: FASTBOOT_DEVICE, then ANDROID_SERIAL, name the device when -s does not
 `
 
@@ -151,7 +152,13 @@ func open(serial string) (*fastboot.Conn, func() (*fastboot.Conn, error), error)
 		return c
 	}
 	if addr, ok := strings.CutPrefix(serial, "tcp:"); ok {
-		tcp, err := fastboot.DialTCP(addr)
+		tcp, err := waitFor(serial, func() (*fastboot.TCP, error) {
+			tcp, err := fastboot.DialTCP(addr)
+			if err != nil {
+				err = fmt.Errorf("%w: %w", errNoDevice, err)
+			}
+			return tcp, err
+		})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -167,11 +174,27 @@ func open(serial string) (*fastboot.Conn, func() (*fastboot.Conn, error), error)
 		}
 		return wrap(tcp), again, nil
 	}
-	info, err := pickUSB(serial)
-	if err != nil {
-		return nil, nil, err
+	name := serial
+	if name == "" {
+		name = "any device"
 	}
-	d, err := usb.Open(info)
+	var info usb.Info
+	waited := false
+	// udev can still be setting permissions on a device that has only just
+	// enumerated, so one that was waited for gets a few tries at opening.
+	tries := 10
+	d, err := waitFor(name, func() (*usb.Dev, error) {
+		var err error
+		if info, err = pickUSB(serial); err != nil {
+			waited = waited || errors.Is(err, errNoDevice)
+			return nil, err
+		}
+		d, err := usb.Open(info)
+		if tries--; err != nil && waited && tries > 0 {
+			err = fmt.Errorf("%w: %w", errNoDevice, err)
+		}
+		return d, err
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -183,6 +206,26 @@ func open(serial string) (*fastboot.Conn, func() (*fastboot.Conn, error), error)
 		return wrap(usb.Fastboot{D: d}), nil
 	}
 	return wrap(usb.Fastboot{D: d}), again, nil
+}
+
+var errNoDevice = errors.New("no fastboot device")
+
+var waitInterval = time.Second
+
+// waitFor retries try for as long as it reports errNoDevice. Stock fastboot
+// waits the same way, with no timeout, so a command can be queued behind a
+// reboot into the bootloader.
+func waitFor[T any](name string, try func() (T, error)) (T, error) {
+	for announced := false; ; time.Sleep(waitInterval) {
+		v, err := try()
+		if err == nil || !errors.Is(err, errNoDevice) {
+			return v, err
+		}
+		if !announced {
+			announced = true
+			fmt.Fprintf(os.Stderr, "fastbootgo: %v\n< waiting for %s >\n", err, name)
+		}
+	}
 }
 
 const rebootTimeout = 2 * time.Minute
@@ -242,9 +285,9 @@ func pickUSB(serial string) (usb.Info, error) {
 	}
 	switch {
 	case len(match) == 0 && serial != "":
-		return usb.Info{}, fmt.Errorf("no fastboot device with serial %s", serial)
+		return usb.Info{}, fmt.Errorf("%w with serial %s on USB", errNoDevice, serial)
 	case len(match) == 0:
-		return usb.Info{}, errors.New("no fastboot devices found on USB (network devices need -s tcp:<host[:port]> or FASTBOOT_DEVICE)")
+		return usb.Info{}, fmt.Errorf("%w on USB (network devices need -s tcp:<host[:port]> or FASTBOOT_DEVICE)", errNoDevice)
 	case len(match) > 1:
 		return usb.Info{}, errors.New("more than one fastboot device; pick one with -s <serial> (see fastbootgo devices)")
 	}
