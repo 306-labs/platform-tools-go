@@ -53,18 +53,26 @@ stock adb first (`adb kill-server`), or give adbgo its own port with `-P`.
 ### Confirmed
 
 Tested on a Pixel 5 over USB: adbgo in recovery, fastbootgo in the bootloader.
+Rows marked "CMF Phone 2 Pro" were also, or only, tested on a Nothing CMF Phone 2 Pro: adbgo
+against booted Android, fastbootgo over TCP in the bootloader and fastbootd.
 
-| Tool | Feature |
-| --- | --- |
-| adbgo | USB device detection, attach and detach |
-| adbgo | `devices` |
-| adbgo | `shell`, including stdin, stderr and exit codes |
-| adbgo | `pull` |
-| adbgo | `sideload` |
-| adbgo | `server start`, `stop`, `run` |
-| fastbootgo | USB transport |
-| fastbootgo | `flash` of a raw image to the active slot |
-| fastbootgo | `reboot bootloader` |
+| Tool | Feature | Tested on |
+| --- | --- | --- |
+| adbgo | USB device detection, attach and detach | Pixel 5 |
+| adbgo | `devices`, including the recovery, unauthorized and no-permissions states | Pixel 5, CMF Phone 2 Pro |
+| adbgo | `shell`, including stdin, stderr and exit codes | Pixel 5, CMF Phone 2 Pro |
+| adbgo | `pull` | Pixel 5, CMF Phone 2 Pro |
+| adbgo | `sideload` | Pixel 5 |
+| adbgo | `server start`, `stop`, `run` | Pixel 5 |
+| fastbootgo | USB transport | Pixel 5 |
+| fastbootgo | TCP transport with `-s tcp:<host:port>` | CMF Phone 2 Pro |
+| fastbootgo | `getvar`, including the error for an unknown variable | CMF Phone 2 Pro |
+| fastbootgo | `flash` of a raw image to the active slot | Pixel 5 |
+| fastbootgo | `flash` to a partition named with its slot suffix, in the bootloader | CMF Phone 2 Pro |
+| fastbootgo | `flash` in fastbootd, logical partitions included | CMF Phone 2 Pro |
+| fastbootgo | `set-active` | CMF Phone 2 Pro |
+| fastbootgo | `reboot`, `reboot fastboot` | CMF Phone 2 Pro |
+| fastbootgo | `reboot bootloader` | Pixel 5 |
 
 ### Unconfirmed
 
@@ -80,8 +88,8 @@ Tested on a Pixel 5 over USB: adbgo in recovery, fastbootgo in the bootloader.
 | adbgo | `install`, `logcat` | fake device |
 | adbgo | Wireless debugging (TLS) to a device that already trusts this computer's key | fake device |
 | fastbootgo | `devices` | nothing |
-| fastbootgo | `getvar`, `erase`, `boot`, `set-active`, `continue`, `oem`, `flashing` | fake bootloader, TCP |
-| fastbootgo | `flash --slot`, other `reboot` targets | fake bootloader, TCP |
+| fastbootgo | `erase`, `boot`, `continue`, `oem`, `flashing` | fake bootloader, TCP |
+| fastbootgo | `flash --slot`, `reboot recovery` | fake bootloader, TCP |
 | fastbootgo | `--set-active[=S]`, `-a[S]` | fake bootloader, TCP |
 | fastbootgo | `connect`, `disconnect`, `stage`, `get_staged`, `gsi`, `snapshot-update`, `wipe-super` | fake fastbootd, TCP |
 | fastbootgo | `format` (ext4, f2fs) with distro `mke2fs` / `mkfs.f2fs` | fake bootloader, TCP; result passes `e2fsck` / `fsck.f2fs` |
@@ -89,8 +97,9 @@ Tested on a Pixel 5 over USB: adbgo in recovery, fastbootgo in the bootloader.
 | fastbootgo | `boot` and `flash:raw` from a kernel and ramdisk, header versions 0 to 4 | fake bootloader, TCP; images byte-identical to stock fastboot's |
 | fastbootgo | Deprecated stock spellings: `set_active`, `reboot-bootloader`, `reboot-recovery`, `reboot-fastboot`, `{create,delete,resize}-logical-partition` | fake bootloader and fastbootd, TCP |
 | fastbootgo | Waiting for a device that is not there yet | fake bootloader, TCP; USB untested |
-| fastbootgo | Sparse image splitting | fake bootloader, TCP |
-| fastbootgo | `fetch`, `logical`, resizing a logical partition on flash | fake fastbootd, TCP; same commands as stock fastboot |
+| fastbootgo | Sparse image splitting | fake bootloader, TCP; likely happened on the CMF Phone 2 Pro, not checked |
+| fastbootgo | `fetch`, `logical` | fake fastbootd, TCP; same commands as stock fastboot |
+| fastbootgo | Resizing a logical partition on flash | fake fastbootd, TCP; likely happened on the CMF Phone 2 Pro, not checked |
 | fastbootgo | `update`, `flashall` | fake device, TCP; same commands as stock fastboot 34.0.4 |
 | both | Everything on Windows, USB included | nothing; it only compiles |
 
