@@ -6,12 +6,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -23,7 +25,7 @@ import (
 
 const usageText = `fastbootgo - Android fastboot, reimplemented
 
-Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [-w] [--set-active[=S]] <command> [args]
+Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [options] <command> [args]
 
   devices                           list USB devices in fastboot mode
   getvar <name>|all                 read a bootloader variable
@@ -73,7 +75,9 @@ Deprecated stock spellings, accepted with a warning: set_active, reboot-bootload
   reboot-recovery, reboot-fastboot, {create,delete,resize}-logical-partition,
   format:FS:SIZE
 Sizes are bytes, or take a K, M or G suffix. "reboot fastboot" enters fastbootd.
-With no device in fastboot mode a command waits for one; Ctrl-C gives up.
+With no device in fastboot mode a command waits for one; Ctrl-C gives up, and so
+  does --wait-timeout D (30s, 2m, ...) before the command.
+With nothing on USB and no -s, the one device recorded by connect is used.
 Environment: FASTBOOT_DEVICE, then ANDROID_SERIAL, name the device when -s does not
 `
 
@@ -90,6 +94,8 @@ func run(args []string) int {
 	bootOpts = &bootFlags{o: fastboot.DefaultBootImage()}
 	bootOpts.register(fs)
 	wipeOpts = wipeFlags{}
+	waitTimeout = 0
+	fs.DurationVar(&waitTimeout, "wait-timeout", 0, "")
 	fs.BoolVar(&wipeOpts.wipe, "w", false, "")
 	fs.StringVar(&wipeOpts.fsOptions, "fs-options", "", "")
 	args, active := takeSetActive(args)
@@ -180,10 +186,26 @@ func open(serial string) (*fastboot.Conn, func() (*fastboot.Conn, error), error)
 		c.Info = func(msg string) { fmt.Fprintln(os.Stderr, "(bootloader)", msg) }
 		return c
 	}
+	// With nothing on USB, a lone device recorded by connect is the one meant.
+	if serial == "" {
+		if network := networkDevices(); len(network) > 0 {
+			if infos, _ := usb.List(usb.ProtocolFastbt); len(infos) == 0 {
+				if len(network) > 1 {
+					return nil, nil, fmt.Errorf("more than one network device; pick one with -s (%s)", strings.Join(network, ", "))
+				}
+				serial = network[0]
+			}
+		}
+	}
 	if addr, ok := strings.CutPrefix(serial, "tcp:"); ok {
 		tcp, err := waitFor(serial, func() (*fastboot.TCP, error) {
 			tcp, err := fastboot.DialTCP(addr)
-			if err != nil {
+			switch {
+			// A bridge whose device is between modes refuses the connection,
+			// or takes it and hangs up: not worth reporting, only waiting out.
+			case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET):
+				err = errNoDevice
+			case err != nil:
 				err = fmt.Errorf("%w: %w", errNoDevice, err)
 			}
 			return tcp, err
@@ -241,18 +263,28 @@ var errNoDevice = errors.New("no fastboot device")
 
 var waitInterval = time.Second
 
+// waitTimeout is --wait-timeout; 0 waits for ever. Reset by every run.
+var waitTimeout time.Duration
+
 // waitFor retries try for as long as it reports errNoDevice. Stock fastboot
 // waits the same way, with no timeout, so a command can be queued behind a
 // reboot into the bootloader.
 func waitFor[T any](name string, try func() (T, error)) (T, error) {
+	start := time.Now()
 	for announced := false; ; time.Sleep(waitInterval) {
 		v, err := try()
 		if err == nil || !errors.Is(err, errNoDevice) {
 			return v, err
 		}
+		if waitTimeout > 0 && time.Since(start) >= waitTimeout {
+			return v, fmt.Errorf("gave up waiting for %s after %s: %w", name, waitTimeout, err)
+		}
 		if !announced {
 			announced = true
-			fmt.Fprintf(os.Stderr, "fastbootgo: %v\n< waiting for %s >\n", err, name)
+			if err != errNoDevice {
+				fmt.Fprintf(os.Stderr, "fastbootgo: %v\n", err)
+			}
+			fmt.Fprintf(os.Stderr, "< waiting for %s >\n", name)
 		}
 	}
 }
@@ -316,7 +348,7 @@ func pickUSB(serial string) (usb.Info, error) {
 	case len(match) == 0 && serial != "":
 		return usb.Info{}, fmt.Errorf("%w with serial %s on USB", errNoDevice, serial)
 	case len(match) == 0:
-		return usb.Info{}, fmt.Errorf("%w on USB (network devices need -s tcp:<host[:port]> or FASTBOOT_DEVICE)", errNoDevice)
+		return usb.Info{}, fmt.Errorf("%w on USB (for a network device: fastbootgo connect <host[:port]>, -s tcp:<host[:port]> or FASTBOOT_DEVICE)", errNoDevice)
 	case len(match) > 1:
 		return usb.Info{}, errors.New("more than one fastboot device; pick one with -s <serial> (see fastbootgo devices)")
 	}

@@ -124,6 +124,10 @@ func TestStageGsiSuperAndNetwork(t *testing.T) {
 	if got := networkDevices(); !slices.Equal(got, []string{addr}) {
 		t.Fatalf("after connect: %v", got)
 	}
+	// The one connected device is used without -s.
+	if code := run([]string{"snapshot-update", "cancel"}); code != 0 || dev.Log()[len(dev.Log())-1] != "snapshot-update:cancel" {
+		t.Fatalf("no -s: exit %d, device last saw %s", code, dev.Log()[len(dev.Log())-1])
+	}
 	if code := run([]string{"connect", "127.0.0.1:1"}); code == 0 || len(networkDevices()) != 1 {
 		t.Fatalf("unreachable device recorded: exit %d, %v", code, networkDevices())
 	}
@@ -171,8 +175,21 @@ func TestWaitsForDevice(t *testing.T) {
 
 	waitInterval = 10 * time.Millisecond
 	defer func() { waitInterval = time.Second }()
-	if code := run([]string{"-s", "tcp:" + ln.Addr().String(), "set-active", "b"}); code != 0 || dev.ActiveSlot() != "b" {
+	errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = errFile
+	code := run([]string{"-s", "tcp:" + ln.Addr().String(), "set-active", "b"})
+	os.Stderr = old
+	errFile.Close()
+	if code != 0 || dev.ActiveSlot() != "b" {
 		t.Fatalf("exit %d, active slot %s", code, dev.ActiveSlot())
+	}
+	// A hang-up is only a device that is not there yet.
+	if said, _ := os.ReadFile(errFile.Name()); !strings.Contains(string(said), "< waiting for") || strings.Contains(string(said), "EOF") {
+		t.Fatalf("stderr while waiting:\n%s", said)
 	}
 	if n := refused.Load(); n != 4 {
 		t.Fatalf("%d connections, want 4", n)
@@ -365,5 +382,31 @@ func TestWipeFormats(t *testing.T) {
 		if log := dev.Log(); slices.Index(log, "flash:boot_a") > slices.Index(log, "erase:userdata") {
 			t.Fatalf("%v: wiped before flashing: %v", args, log)
 		}
+	}
+}
+
+func TestWaitTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	waitInterval = 10 * time.Millisecond
+	defer func() { waitInterval = time.Second }()
+	start := time.Now()
+	if code := run([]string{"-s", "tcp:" + ln.Addr().String(), "--wait-timeout", "100ms", "getvar", "product"}); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if d := time.Since(start); d < 100*time.Millisecond || d > 5*time.Second {
+		t.Fatalf("gave up after %s", d)
 	}
 }

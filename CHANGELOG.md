@@ -19,6 +19,9 @@
 - `format` for ext4 and f2fs, using `mke2fs` / `make_f2fs` from next to the binary or `PATH`; only the written parts of the new filesystem are sent.
 - `-w` formats userdata, cache and metadata after erasing them, like stock, and works on its own or before any command.
 - `boot` and `flash:raw` build a boot image from a kernel, ramdisk, second stage and dtb, with stock's header options.
+- With nothing on USB and no `-s`, the one device recorded by `connect` is used.
+- `--wait-timeout` gives up on a device that never appears.
+- Waiting on a network device no longer prints the handshake error first.
 - `connect`, `disconnect`, `stage`, `get_staged`, `gsi`, `snapshot-update`, `wipe-super`.
 - A command waits for its device to show up, like stock, instead of failing when none is in fastboot mode.
 - `--set-active[=S]` / `-a[S]`, alone or with another command.
