@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Builds
+- `install.sh` installs the latest release on Linux and offers to link the tools as `adb` and `fastboot`.
+
 ## v0.1.0
 
 ### Builds

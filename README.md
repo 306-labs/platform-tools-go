@@ -19,6 +19,19 @@ that `fastbootgo format` and `-w` run; keep them next to `fastbootgo`. Builds of
 request are attached to their Actions run in the same layout; binaries from
 those need `chmod +x` on Linux.
 
+On Linux, the install script picks the zip for this machine, checks it against
+the release's `SHA256SUMS` and unpacks it for the current user:
+
+```
+curl -fsSL https://raw.githubusercontent.com/306-labs/platform-tools-go/main/install.sh | sh
+```
+
+The files go to `~/.local/share/platform-tools-go`, with `adbgo` and
+`fastbootgo` linked in `~/.local/bin`. It then asks whether to link them as
+`adb` and `fastboot` too; `-y` or `-n` after `sh -s --` answers in advance, and
+it never replaces an `adb` or `fastboot` that is a real file. `VERSION=v0.1.0`
+in the environment picks a release other than the latest.
+
 Or build from source, with the Go version named in `go.mod`:
 
 ```
