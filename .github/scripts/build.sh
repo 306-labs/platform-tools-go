@@ -10,4 +10,8 @@ for target in linux/amd64 linux/arm64 windows/amd64; do
 			-ldflags "-s -w -X main.version=$version" \
 			-o "dist/$os-$arch/$tool$ext" "./cmd/$tool"
 	done
+	# The filesystem tools from fstools.sh, when it has been run.
+	if [ -d "fstools/$os-$arch" ]; then
+		cp "fstools/$os-$arch"/* "dist/$os-$arch/"
+	fi
 done

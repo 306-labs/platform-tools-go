@@ -4,6 +4,7 @@
 
 ### Builds
 - Linux amd64 and arm64, Windows amd64.
+- Each zip also holds static `mke2fs` and `make_f2fs`, built from upstream e2fsprogs and f2fs-tools with AOSP's libsparse so they write sparse images; `FSTOOLS-NOTICES.txt` names their sources and licenses.
 
 ### adbgo
 - Client and server speaking the stock adb protocol.

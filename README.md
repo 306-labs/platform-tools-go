@@ -14,7 +14,8 @@ or the WinUSB driver Windows installs for recent devices).
 ## Install
 
 Each release has one zip per platform (Linux amd64, Linux arm64, Windows
-amd64) holding `adbgo` and `fastbootgo`. Builds of every commit and pull
+amd64) holding `adbgo` and `fastbootgo`, plus the `mke2fs` and `make_f2fs`
+that `fastbootgo format` and `-w` run; keep them next to `fastbootgo`. Builds of every commit and pull
 request are attached to their Actions run in the same layout; binaries from
 those need `chmod +x` on Linux.
 
@@ -92,7 +93,7 @@ against booted Android, fastbootgo over TCP in the bootloader and fastbootd.
 | fastbootgo | `flash --slot`, `reboot recovery` | fake bootloader, TCP |
 | fastbootgo | `--set-active[=S]`, `-a[S]` | fake bootloader, TCP |
 | fastbootgo | `connect`, `disconnect`, `stage`, `get_staged`, `gsi`, `snapshot-update`, `wipe-super` | fake fastbootd, TCP |
-| fastbootgo | `format` (ext4, f2fs) with distro `mke2fs` / `mkfs.f2fs` | fake bootloader, TCP; result passes `e2fsck` / `fsck.f2fs` |
+| fastbootgo | `format` (ext4, f2fs) with the bundled `mke2fs` / `make_f2fs`, and with distro builds | fake bootloader, TCP; result passes `e2fsck` / `fsck.f2fs`. Bundled arm64 tools ran under qemu, Windows ones under wine |
 | fastbootgo | `-w` alone, before a command and on `update` / `flashall`: erase, then format | fake bootloader, TCP |
 | fastbootgo | `boot` and `flash:raw` from a kernel and ramdisk, header versions 0 to 4 | fake bootloader, TCP; images byte-identical to stock fastboot's |
 | fastbootgo | Deprecated stock spellings: `set_active`, `reboot-bootloader`, `reboot-recovery`, `reboot-fastboot`, `{create,delete,resize}-logical-partition` | fake bootloader and fastbootd, TCP |

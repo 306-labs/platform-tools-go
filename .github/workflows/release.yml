@@ -32,6 +32,9 @@ jobs:
       - run: go vet ./...
       - run: go test -count=1 ./...
 
+      - name: build mke2fs and make_f2fs
+        run: .github/scripts/fstools.sh
+
       - name: build
         run: |
           .github/scripts/build.sh "$VERSION"
