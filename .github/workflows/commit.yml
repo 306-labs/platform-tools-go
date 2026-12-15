@@ -11,15 +11,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go build ./...
       - run: go test -count=1 ./...
       # Three cross-builds from source; only redone when the recipe changes.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: fstools
         with:
           path: fstools
@@ -31,17 +31,17 @@ jobs:
         run: PATH="$PWD/fstools/linux-amd64:$PATH" go test -count=1 -run 'TestFormat|TestWipeFormats' ./cmd/fastbootgo
       - name: build binaries
         run: .github/scripts/build.sh "${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: platform-tools-go-linux-amd64
           path: dist/linux-amd64/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: platform-tools-go-linux-arm64
           path: dist/linux-arm64/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: platform-tools-go-windows-amd64
           path: dist/windows-amd64/
@@ -50,8 +50,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./...
