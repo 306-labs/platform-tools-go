@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -57,6 +58,8 @@ Server
   version                     print the adbgo version
 
 Environment: ANDROID_SERIAL, ANDROID_ADB_SERVER_PORT
+Deprecated, accepted with a warning: ADB_SERVER_SOCKET=tcp:[<host>:]<port>, which
+  -H and -P override
 `
 
 // Set by the release build with -ldflags "-X main.version=...".
@@ -76,6 +79,27 @@ func envOr(name, def string) string {
 	return def
 }
 
+// serverSocket reads stock adb's ADB_SERVER_SOCKET: tcp:<port> or
+// tcp:<host>:<port>. The server only listens on TCP, so stock's other socket
+// kinds are refused.
+func serverSocket(spec string) (host, port string, err error) {
+	bad := fmt.Errorf("ADB_SERVER_SOCKET=%s: want tcp:<port> or tcp:<host>:<port>", spec)
+	rest, ok := strings.CutPrefix(spec, "tcp:")
+	if !ok {
+		return "", "", bad
+	}
+	host, port = "127.0.0.1", rest
+	if strings.Contains(rest, ":") {
+		if host, port, err = net.SplitHostPort(rest); err != nil || host == "" {
+			return "", "", bad
+		}
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", "", bad
+	}
+	return host, port, nil
+}
+
 func run(args []string) int {
 	consoleInit()
 	fs := flag.NewFlagSet("adbgo", flag.ContinueOnError)
@@ -85,6 +109,19 @@ func run(args []string) int {
 	port := fs.String("P", envOr("ANDROID_ADB_SERVER_PORT", "5037"), "")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	// -H and -P win, which also keeps the server this starts on the address it
+	// was given: it inherits the variable.
+	flagged := false
+	fs.Visit(func(f *flag.Flag) { flagged = flagged || f.Name == "H" || f.Name == "P" })
+	if spec := os.Getenv("ADB_SERVER_SOCKET"); spec != "" && !flagged {
+		h, p, err := serverSocket(spec)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "adbgo:", err)
+			return 2
+		}
+		fmt.Fprintln(os.Stderr, "adbgo: ADB_SERVER_SOCKET is deprecated and will be removed; use -H and -P, or ANDROID_ADB_SERVER_PORT")
+		*host, *port = h, p
 	}
 	args = fs.Args()
 	if len(args) == 0 {

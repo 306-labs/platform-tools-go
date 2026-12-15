@@ -8,6 +8,7 @@
 ### adbgo
 - Client and server speaking the stock adb protocol.
 - Devices over USB and TCP, with RSA key auth.
+- Stock's `ADB_SERVER_SOCKET=tcp:[<host>:]<port>` picks the server but warns: it is deprecated and will be dropped. `-H` and `-P` override it.
 - Wireless debugging over TLS for devices that already trust the key. Pairing is not built.
 - `devices`, `connect`, `disconnect`, `shell`, `push`, `pull`, `ls`, `install`, `logcat`, `forward`, `reverse`, `wait`, `sideload`, `reboot`, `server`, `version`.
 
