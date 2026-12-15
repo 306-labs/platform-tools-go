@@ -57,7 +57,7 @@ Usage: fastbootgo [-s serial | -s tcp:<host[:port]>] [options] <command> [args]
   logical delete <part>             manage logical partitions (fastbootd only)
   oem <args...>                     run a vendor command
   flashing <subcommand>             unlock, lock, unlock_critical, ...
-  version                           print the fastbootgo version
+  version, --version                print the fastbootgo version
 
 --slot takes a slot letter, "other" or "all"; the default is the active slot.
 --set-active[=S] (or -a[S]) switches slot once the command is done, or on its own;
@@ -98,9 +98,14 @@ func run(args []string) int {
 	fs.DurationVar(&waitTimeout, "wait-timeout", 0, "")
 	fs.BoolVar(&wipeOpts.wipe, "w", false, "")
 	fs.StringVar(&wipeOpts.fsOptions, "fs-options", "", "")
+	showVersion := fs.Bool("version", false, "")
 	args, active := takeSetActive(args)
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *showVersion {
+		fmt.Println("fastbootgo", version)
+		return 0
 	}
 	args = fs.Args()
 	if len(args) == 0 {

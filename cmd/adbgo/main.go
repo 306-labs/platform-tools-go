@@ -55,7 +55,7 @@ Server
   server run [--key file] [--no-usb]
                               run the server in the foreground
 
-  version                     print the adbgo version
+  version, --version          print the adbgo version
 
 Environment: ANDROID_SERIAL, ANDROID_ADB_SERVER_PORT
 Deprecated, accepted with a warning: ADB_SERVER_SOCKET=tcp:[<host>:]<port>, which
@@ -107,8 +107,13 @@ func run(args []string) int {
 	serial := fs.String("s", os.Getenv("ANDROID_SERIAL"), "")
 	host := fs.String("H", "127.0.0.1", "")
 	port := fs.String("P", envOr("ANDROID_ADB_SERVER_PORT", "5037"), "")
+	showVersion := fs.Bool("version", false, "")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *showVersion {
+		fmt.Println("adbgo", version)
+		return 0
 	}
 	// -H and -P win, which also keeps the server this starts on the address it
 	// was given: it inherits the variable.
